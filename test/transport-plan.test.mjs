@@ -179,3 +179,39 @@ test("calendar dates reject normalisation, including century leap rules",()=>{
   assert.throws(()=>movement(scope,{calls:[{...calls[0],plannedDeparture:at}],legs:[]}),TypeError);
  assert.equal(movement(scope,{calls:[{...calls[0],plannedDeparture:"2000-02-29T12:00:00Z"}],legs:[]}).calls[0].plannedDeparture.utc,"2000-02-29T12:00:00.000Z");
 });
+
+test("plan revision rebuilds and validates route snapshots instead of trusting kind tags",()=>{
+ const p=plan(),valid=route();
+ const cloned=structuredClone(valid);
+ const accepted=reviseTransportPlanDraft(p,{
+  expectedRevision:1,reason:"revalidated-route",
+  editorReference:"planner-a",causationReference:"source-a",routes:[cloned]
+ });
+ assert.deepEqual(accepted.revisions[1].routes[0],valid);
+ assert.notStrictEqual(accepted.revisions[1].routes[0],cloned);
+ assert(Object.isFrozen(accepted.revisions[1].routes[0]));
+ for(const forged of [
+  {...valid,providerBookingReference:"carrier-booking-a"},
+  {...valid,authority:"APPROVED"},
+  {...valid,waypoints:valid.waypoints.map((point,index)=>index===0
+   ? {...point,providerNodeId:"vendor-node-a"}:point)}
+ ]){
+  assert.throws(()=>reviseTransportPlanDraft(p,{
+   expectedRevision:1,reason:"forged-route",
+   editorReference:"planner-a",causationReference:"source-a",routes:[forged]
+  }),/ROUTE_PLAN_REVISION_MISMATCH/);
+ }
+ const estimated=createRouteAlternative({
+  routeId:"route-est",planId:"plan-a",planRevision:2,
+  waypoints:[{waypointId:"w1",sequence:1,nodeReference:"A"},
+   {waypointId:"w2",sequence:2,nodeReference:"B"}],
+  alternativeEstimate:{value:"112.50",unit:"km",sourceReference:"metric-a",
+   observedAt:"2026-11-01T12:00:00+02:00",confidence:"LOW",policyVersion:"v1"}
+ });
+ const staleDerivedTime=structuredClone(estimated);
+ staleDerivedTime.alternativeEstimate.observedAt.utc="2026-11-01T12:00:00.000Z";
+ assert.throws(()=>reviseTransportPlanDraft(p,{
+  expectedRevision:1,reason:"stale-derived-time",
+  editorReference:"planner-a",causationReference:"source-a",routes:[staleDerivedTime]
+ }),/ROUTE_PLAN_REVISION_MISMATCH/);
+});
