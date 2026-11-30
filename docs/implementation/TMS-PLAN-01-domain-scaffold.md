@@ -30,3 +30,9 @@ TMS-PLAN-01 component acceptance: plan/route identities and history, determinist
 TMS-PLAN-02 **HELD**: PostgreSQL 17 schema, aggregate history and concurrent CAS/revision/quantity allocation proof with FORCE RLS. TMS-PLAN-03 **HELD**: real two-carrier road/sea transshipment, revisions and failed-booking readback. TMS-PLAN-04 **HELD**: Shared-approved cross-engine references and event/capability names. TMS-PLAN-05 **HELD**: actual IAM/CP-authorised commit, native webhooks and regulatory customs gates.
 
 No provider release or merge is implied by a green unit-test suite.
+
+## Route revision snapshot integrity correction
+
+Plan revision now reconstructs every supplied route alternative from its canonical fields before appending it. It rejects extra provider/authority fields, forged approval labels, malformed waypoint shapes and stale derived UTC values; accepted route snapshots are newly canonicalised and recursively frozen. This remains a draft-only domain operation: it does not authenticate actors, approve plans, persist revisions, book carriers or enable dispatch.
+
+The regression suite accepts a structurally valid serialised route and refuses altered/extended route snapshots. This is TMS-PLAN-01 source evidence only; PG17 custody and IAM/CP-authorised plan operations remain separate gates.
