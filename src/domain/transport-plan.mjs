@@ -101,6 +101,65 @@ export function createRouteAlternative({
   authority:"DRAFT_ALTERNATIVE_NOT_APPROVED"
  });
 }
+function exactPlainObject(value, keys) {
+ if(value===null||typeof value!=="object"||Array.isArray(value)||
+    Object.getPrototypeOf(value)!==Object.prototype)return false;
+ const actual=Object.keys(value).sort();
+ const expected=[...keys].sort();
+ return actual.length===expected.length&&actual.every((key,index)=>key===expected[index]);
+}
+function sameCanonicalValue(left,right){
+ if(Object.is(left,right))return true;
+ if(Array.isArray(left)||Array.isArray(right))
+  return Array.isArray(left)&&Array.isArray(right)&&left.length===right.length&&
+   left.every((value,index)=>sameCanonicalValue(value,right[index]));
+ if(left===null||right===null||typeof left!=="object"||typeof right!=="object")
+  return false;
+ const leftKeys=Object.keys(left).sort(),rightKeys=Object.keys(right).sort();
+ return leftKeys.length===rightKeys.length&&
+  leftKeys.every((key,index)=>key===rightKeys[index]&&
+   sameCanonicalValue(left[key],right[key]));
+}
+/**
+ * Rebuild a route from its canonical fields instead of trusting a caller-
+ * supplied object that merely claims kind=TransportRoute. This also verifies
+ * the derived UTC instant and strips object identity/aliasing from revisions.
+ */
+function canonicalRouteAlternative(route){
+ const routeKeys=["kind","routeId","planId","planRevision","waypoints",
+  "corridorReferences","alternativeEstimate","authority"];
+ if(!exactPlainObject(route,routeKeys)||route.kind!=="TransportRoute"||
+    route.authority!=="DRAFT_ALTERNATIVE_NOT_APPROVED"||
+    !Array.isArray(route.waypoints)||
+    route.waypoints.some(x=>!exactPlainObject(x,["waypointId","sequence","nodeReference"]))||
+    !Array.isArray(route.corridorReferences))
+  throw new Error("ROUTE_PLAN_REVISION_MISMATCH");
+ let alternativeEstimate=null;
+ if(route.alternativeEstimate!==null){
+  const value=route.alternativeEstimate;
+  if(!exactPlainObject(value,["value","unit","sourceReference","observedAt","confidence","policyVersion"])||
+     !exactPlainObject(value.observedAt,["original","utc"]))
+   throw new Error("ROUTE_PLAN_REVISION_MISMATCH");
+  alternativeEstimate={
+   value:value.value,unit:value.unit,sourceReference:value.sourceReference,
+   observedAt:value.observedAt.original,confidence:value.confidence,
+   policyVersion:value.policyVersion
+  };
+ }
+ let canonical;
+ try{
+  canonical=createRouteAlternative({
+   routeId:route.routeId,planId:route.planId,planRevision:route.planRevision,
+   waypoints:route.waypoints,corridorReferences:route.corridorReferences,
+   alternativeEstimate
+  });
+ }catch{
+  throw new Error("ROUTE_PLAN_REVISION_MISMATCH");
+ }
+ if(!sameCanonicalValue(canonical,route))
+  throw new Error("ROUTE_PLAN_REVISION_MISMATCH");
+ return canonical;
+}
 /** Plan identity and revisions are separate from TradeShipment and bookings. */
 export function createTransportPlanDraft({
  planId,context,sources,editorReference,causationReference
@@ -137,17 +196,19 @@ export function reviseTransportPlanDraft(plan,{
   throw new Error("COMMITTED_OR_APPROVED_PLAN_REQUIRES_GOVERNED_REPLAN");
  if(!Array.isArray(routes))throw new TypeError("Route alternatives required");
  const ids=new Set();
- for(const route of routes){
-  if(route?.kind!=="TransportRoute"||route.planId!==plan.planId||
-     route.planRevision!==plan.currentRevision+1||ids.has(route.routeId))
+ const canonicalRoutes=routes.map(candidate=>{
+  const route=canonicalRouteAlternative(candidate);
+  if(route.planId!==plan.planId||route.planRevision!==plan.currentRevision+1||
+     ids.has(route.routeId))
    throw new Error("ROUTE_PLAN_REVISION_MISMATCH");
   ids.add(route.routeId);
- }
+  return route;
+ });
  return freeze({
   kind:"TransportPlan",planId:plan.planId,context:scope(plan.context),
   revisions:[...plan.revisions,{
    revision:plan.currentRevision+1,status:"DRAFT",previousVersion:plan.currentRevision,
-   sourceRequirements:previous.sourceRequirements,routes,
+   sourceRequirements:previous.sourceRequirements,routes:canonicalRoutes,
    editorReference:requireText(editorReference,"editorReference"),
    causationReference:requireText(causationReference,"causationReference"),
    reason:requireText(reason,"reason"),requiresCommittedEffectReconciliation:false
